@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Imitation Game</title>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useRef } = React;
+
+        const MicIcon = () => (
+            <svg className="w-10 h-10 text-white" fill="currentColor" viewBox="0 0 24 24">
+                <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/>
+                <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/>
+            </svg>
+        );
+
+        const PlayIcon = () => (
+            <svg className="w-6 h-6 text-black" fill="currentColor" viewBox="0 0 24 24">
+                <path d="M8 5v14l11-7z"/>
+            </svg>
+        );
+
+        const PauseIcon = () => (
+            <svg className="w-6 h-6 text-black" fill="currentColor" viewBox="0 0 24 24">
+                <path d="M6 4h4v16H6V4zm8 0h4v16h-4V4z"/>
+            </svg>
+        );
+
+        function ImitationGame() {
+            const [screen, setScreen] = useState('home');
+            const [gameCode, setGameCode] = useState('');
+            const [playerName, setPlayerName] = useState('');
+            const [players, setPlayers] = useState([]);
+            const [videos, setVideos] = useState([]);
+            const [currentRound, setCurrentRound] = useState(0);
+            const [currentPlayerIndex, setCurrentPlayerIndex] = useState(0);
+            const [recordings, setRecordings] = useState([]);
+            const [isRecording, setIsRecording] = useState(false);
+            const [audioBlob, setAudioBlob] = useState(null);
+            const [scores, setScores] = useState({});
+            const [errorMessage, setErrorMessage] = useState('');
+            const [showVoting, setShowVoting] = useState(false);
+            const [youtubeURL, setYoutubeURL] = useState('');
+            const [roundVotes, setRoundVotes] = useState({});
+            
+            const mediaRecorderRef = useRef(null);
+            const streamRef = useRef(null);
+            const chunksRef = useRef([]);
+            const videoRef = useRef(null);
+
+            const generateCode = () => Math.random().toString(36).substring(2, 8).toUpperCase();
+
+            const createGame = () => {
+                if (!playerName.trim()) {
+                    setErrorMessage('Entre ton nom !');
+                    return;
+                }
+                setGameCode(generateCode());
+                const newPlayer = { name: playerName, id: Date.now(), avatar: '👤' };
+                setPlayers([newPlayer]);
+                setScores({ [newPlayer.id]: 0 });
+                setScreen('lobby');
+                setErrorMessage('');
+            };
+
+            const joinGame = () => {
+                if (!playerName.trim() || !gameCode.trim()) {
+                    setErrorMessage('Entre ton nom et le code !');
+                    return;
+                }
+                const newPlayer = { name: playerName, id: Date.now(), avatar: '👤' };
+                setPlayers(prev => [...prev, newPlayer]);
+                setScores(prev => ({ ...prev, [newPlayer.id]: 0 }));
+                setScreen('lobby');
+                setErrorMessage('');
+            };
+
+            const handleVideoUpload = (e) => {
+                const files = Array.from(e.target.files);
+                files.forEach(file => {
+                    const videoData = {
+                        url: URL.createObjectURL(file),
+                        name: file.name,
+                        type: file.type,
+                        source: 'file'
+                    };
+                    setVideos(prev => [...prev, videoData]);
+                });
+            };
+
+            const addYoutubeVideo = () => {
+                if (!youtubeURL.trim()) {
+                    setErrorMessage('Entre une URL YouTube valide !');
+                    return;
+                }
+                
+                let videoId = '';
+                try {
+                    if (youtubeURL.includes('youtu.be/')) {
+                        videoId = youtubeURL.split('youtu.be/')[1].split('?')[0];
+                    } else if (youtubeURL.includes('youtube.com/watch')) {
+                        videoId = new URL(youtubeURL).searchParams.get('v');
+                    } else if (youtubeURL.includes('youtube.com/embed/')) {
+                        videoId = youtubeURL.split('embed/')[1].split('?')[0];
+                    }
+                    
+                    if (videoId) {
+                        const embedURL = `https://www.youtube.com/embed/${videoId}`;
+                        setVideos(prev => [...prev, {
+                            url: embedURL,
+                            name: `YouTube: ${videoId}`,
+                            type: 'youtube',
+                            source: 'youtube'
+                        }]);
+                        setYoutubeURL('');
+                        setErrorMessage('');
+                    } else {
+                        setErrorMessage('URL YouTube invalide !');
+                    }
+                } catch (err) {
+                    setErrorMessage('URL YouTube invalide !');
+                }
+            };
+
+            const startGame = () => {
+                if (videos.length === 0) {
+                    setErrorMessage('Ajoute au moins une vidéo !');
+                    return;
+                }
+                if (players.length === 0) {
+                    setErrorMessage('Ajoute au moins un joueur !');
+                    return;
+                }
+                setScreen('game');
+                setErrorMessage('');
+            };
+
+            const startRecording = async () => {
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    streamRef.current = stream;
+                    
+                    const mediaRecorder = new MediaRecorder(stream);
+                    mediaRecorderRef.current = mediaRecorder;
+                    chunksRef.current = [];
+
+                    mediaRecorder.ondataavailable = (e) => {
+                        if (e.data.size > 0) {
+                            chunksRef.current.push(e.data);
+                        }
+                    };
+
+                    mediaRecorder.onstop = () => {
+                        const blob = new Blob(chunksRef.current, { type: 'audio/webm' });
+                        setAudioBlob(blob);
+                        stream.getTracks().forEach(track => track.stop());
+                    };
+
+                    mediaRecorder.start(1000);
+                    setIsRecording(true);
+                } catch (err) {
+                    setErrorMessage('Autorise le micro dans ton navigateur !');
+                }
+            };
+
+            const stopRecording = () => {
+                if (mediaRecorderRef.current && isRecording) {
+                    mediaRecorderRef.current.stop();
+                    setIsRecording(false);
+                }
+            };
+
+            const validateRecording = () => {
+                if (!audioBlob) return;
+
+                const newRecording = {
+                    playerId: players[currentPlayerIndex].id,
+                    playerName: players[currentPlayerIndex].name,
+                    round: currentRound,
+                    audio: URL.createObjectURL(audioBlob)
+                };
+
+                setRecordings(prev => [...prev, newRecording]);
+                setAudioBlob(null);
+
+                if (currentPlayerIndex < players.length - 1) {
+                    setCurrentPlayerIndex(prev => prev + 1);
+                } else {
+                    setShowVoting(true);
+                }
+            };
+
+            const vote = (playerId, points) => {
+                setRoundVotes(prev => ({
+                    ...prev,
+                    [playerId]: points
+                }));
+            };
+
+            const submitRoundVotes = () => {
+                const newScores = { ...scores };
+                Object.keys(roundVotes).forEach(playerId => {
+                    newScores[playerId] = (newScores[playerId] || 0) + roundVotes[playerId];
+                });
+                setScores(newScores);
+                
+                if (currentRound < videos.length - 1) {
+                    setCurrentRound(prev => prev + 1);
+                    setCurrentPlayerIndex(0);
+                    setRoundVotes({});
+                    setShowVoting(false);
+                    setScreen('game');
+                } else {
+                    setScreen('results');
+                }
+            };
+
+            const resetGame = () => {
+                setScreen('home');
+                setGameCode('');
+                setPlayerName('');
+                setPlayers([]);
+                setVideos([]);
+                setCurrentRound(0);
+                setCurrentPlayerIndex(0);
+                setRecordings([]);
+                setScores({});
+                setAudioBlob(null);
+                setErrorMessage('');
+                setShowVoting(false);
+                setYoutubeURL('');
+                setRoundVotes({});
+            };
+
+            if (screen === 'home') {
+                return (
+                    <div className="min-h-screen bg-gradient-to-br from-indigo-900 via-purple-900 to-pink-800 flex items-center justify-center p-4">
+                        <div className="bg-white rounded-3xl shadow-2xl p-8 max-w-md w-full">
+                            <h1 className="text-5xl font-black text-center mb-8 bg-gradient-to-r from-purple-600 to-pink-500 bg-clip-text text-transparent">
+                                IMITATION GAME
+                            </h1>
+
+                            {errorMessage && (
+                                <div className="bg-red-100 border-2 border-red-500 text-red-700 p-4 rounded-xl mb-4 font-bold">
+                                    {errorMessage}
+                                </div>
+                            )}
+
+                            <input
+                                type="text"
+                                placeholder="Ton nom"
+                                value={playerName}
+                                onChange={(e) => setPlayerName(e.target.value)}
+                                className="w-full p-4 border-2 border-gray-300 rounded-xl mb-4 focus:border-purple-500 focus:outline-none"
+                            />
+
+                            <button
+                                onClick={createGame}
+                                className="w-full bg-gradient-to-r from-purple-600 to-pink-500 text-white py-4 rounded-xl font-bold mb-3 hover:scale-105 transition"
+                            >
+                                🎮 Créer une partie
+                            </button>
+
+                            <div className="flex gap-2">
+                                <input
+                                    type="text"
+                                    placeholder="Code"
+                                    value={gameCode}
+                                    onChange={(e) => setGameCode(e.target.value.toUpperCase())}
+                                    className="flex-1 p-4 border-2 border-gray-300 rounded-xl focus:border-purple-500 focus:outline-none"
+                                    maxLength={6}
+                                />
+                                <button
+                                    onClick={joinGame}
+                                    className="bg-green-500 text-white px-8 py-4 rounded-xl font-bold hover:bg-green-600"
+                                >
+                                    Rejoindre
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                );
+            }
+
+            if (screen === 'lobby') {
+                return (
+                    <div className="min-h-screen bg-gradient-to-br from-indigo-900 via-purple-900 to-pink-800 p-4">
+                        <div className="max-w-4xl mx-auto">
+                            <div className="bg-white rounded-3xl shadow-2xl p-8">
+                                <div className="text-center mb-6">
+                                    <h2 className="text-4xl font-black mb-2">Salle d'attente</h2>
+                                    <p className="text-3xl font-mono font-black text-purple-600">{gameCode}</p>
+                                </div>
+
+                                {errorMessage && (
+                                    <div className="bg-red-100 border-2 border-red-500 text-red-700 p-4 rounded-xl mb-4 font-bold">
+                                        {errorMessage}
+                                    </div>
+                                )}
+
+                                <div className="grid md:grid-cols-2 gap-6 mb-6">
+                                    <div>
+                                        <h3 className="font-bold text-lg mb-3">👥 Joueurs ({players.length})</h3>
+                                        <div className="space-y-2">
+                                            {players.map((p) => (
+                                                <div key={p.id} className="bg-purple-100 p-3 rounded-lg font-bold flex items-center gap-2">
+                                                    <span className="text-2xl">{p.avatar}</span>
+                                                    {p.name}
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+
+                                    <div>
+                                        <h3 className="font-bold text-lg mb-3">🎬 Vidéos ({videos.length})</h3>
+                                        
+                                        <input
+                                            type="file"
+                                            accept="video/mp4,video/webm,video/mkv,video/x-matroska"
+                                            multiple
+                                            onChange={handleVideoUpload}
+                                            className="w-full text-sm p-2 border-2 border-gray-300 rounded-lg mb-2"
+                                        />
+                                        <p className="text-xs text-gray-600 mb-3">Formats: MP4, WebM, MKV</p>
+                                        
+                                        <div className="flex gap-2 mb-3">
+                                            <input
+                                                type="text"
+                                                placeholder="URL YouTube"
+                                                value={youtubeURL}
+                                                onChange={(e) => setYoutubeURL(e.target.value)}
+                                                className="flex-1 p-2 border-2 border-gray-300 rounded-lg text-sm"
+                                            />
+                                            <button
+                                                onClick={addYoutubeVideo}
+                                                className="bg-red-500 text-white px-4 py-2 rounded-lg font-bold hover:bg-red-600"
+                                            >
+                                                + YT
+                                            </button>
+                                        </div>
+                                        
+                                        <div className="space-y-2 max-h-64 overflow-y-auto">
+                                            {videos.map((vid, idx) => (
+                                                <div key={idx} className="bg-green-100 p-2 rounded-lg text-sm">
+                                                    {vid.source === 'youtube' ? '▶️' : '✅'} {vid.name}
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <button
+                                    onClick={startGame}
+                                    className="w-full bg-green-500 text-white py-4 rounded-xl font-black text-lg hover:bg-green-600"
+                                >
+                                    🎬 LANCER LA PARTIE
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                );
+            }
+
+            if (screen === 'game') {
+                const currentVideo = videos[currentRound];
+                const currentPlayer = players[currentPlayerIndex];
+
+                return (
+                    <div className="min-h-screen bg-gradient-to-br from-indigo-900 via-purple-900 to-pink-800 p-4">
+                        <div className="max-w-7xl mx-auto">
+                            <h1 className="text-white text-3xl font-black mb-4">IMITATION GAME</h1>
+
+                            <div className="grid grid-cols-12 gap-4">
+                                <div className="col-span-2 bg-gray-800 bg-opacity-50 rounded-2xl p-4">
+                                    <h3 className="text-white font-bold mb-4">Score :</h3>
+                                    <div className="space-y-3">
+                                        {players.map(p => (
+                                            <div key={p.id} className="flex items-center gap-2">
+                                                <span className="text-3xl">{p.avatar}</span>
+                                                <div className="flex-1">
+                                                    <p className="text-white font-bold text-sm">{p.name}</p>
+                                                    <p className="text-white text-xl font-black">{scores[p.id] || 0}</p>
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+
+                                <div className="col-span-10">
+                                    <h2 className="text-white text-4xl font-black text-center mb-4">
+                                        MANCHE {currentRound + 1}
+                                    </h2>
+
+                                    {errorMessage && (
+                                        <div className="bg-red-500 text-white p-4 rounded-xl mb-4 font-bold text-center">
+                                            {errorMessage}
+                                        </div>
+                                    )}
+
+                                    <div className="bg-black rounded-2xl overflow-hidden mb-4 relative">
+                                        {currentVideo && (
+                                            <>
+                                                {currentVideo.source === 'youtube' ? (
+                                                    <iframe
+                                                        src={currentVideo.url}
+                                                        className="w-full aspect-video"
+                                                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                                                        allowFullScreen
+                                                    />
+                                                ) : (
+                                                    <>
+                                                        <video
+                                                            ref={videoRef}
+                                                            src={currentVideo.url}
+                                                            className="w-full"
+                                                            controls
+                                                        />
+                                                        <button
+                                                            onClick={() => {
+                                                                if (videoRef.current) {
+                                                                    if (videoRef.current.paused) {
+                                                                        videoRef.current.play();
+                                                                    } else {
+                                                                        videoRef.current.pause();
+                                                                    }
+                                                                }
+                                                            }}
+                                                            className="absolute bottom-4 right-4 bg-white bg-opacity-80 hover:bg-opacity-100 p-3 rounded-full shadow-lg"
+                                                        >
+                                                            {videoRef.current?.paused !== false ? <PlayIcon /> : <PauseIcon />}
+                                                        </button>
+                                                    </>
+                                                )}
+                                            </>
+                                        )}
+                                    </div>
+
+                                    <div className="bg-purple-900 bg-opacity-50 rounded-xl p-2 mb-4 h-16"></div>
+
+                                    <div className="bg-blue-300 rounded-2xl p-8 flex items-center justify-center min-h-40">
+                                        {isRecording ? (
+                                            <button
+                                                onClick={stopRecording}
+                                                className="bg-red-500 w-20 h-20 rounded-full flex items-center justify-center animate-pulse"
+                                            >
+                                                <div className="bg-white w-8 h-8 rounded-sm" />
+                                            </button>
+                                        ) : audioBlob ? (
+                                            <div className="text-center w-full">
+                                                <audio src={URL.createObjectURL(audioBlob)} controls className="mb-4 w-full max-w-md mx-auto" />
+                                                <div className="flex gap-4 justify-center">
+                                                    <button
+                                                        onClick={() => setAudioBlob(null)}
+                                                        className="bg-gray-500 text-white px-6 py-3 rounded-xl font-bold"
+                                                    >
+                                                        Recommencer
+                                                    </button>
+                                                    <button
+                                                        onClick={validateRecording}
+                                                        className="bg-green-500 text-white px-6 py-3 rounded-xl font-bold"
+                                                    >
+                                                        Valider
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        ) : (
+                                            <button
+                                                onClick={startRecording}
+                                                className="bg-red-500 w-20 h-20 rounded-full flex items-center justify-center hover:scale-110 transition"
+                                            >
+                                                <MicIcon />
+                                            </button>
+                                        )}
+                                    </div>
+
+                                    <p className="text-white text-center mt-4">
+                                        Joueur: {currentPlayer.name} - Manche {currentRound + 1}/{videos.length}
+                                    </p>
+
+                                    {showVoting && (
+                                        <div className="mt-6 bg-white rounded-2xl p-6">
+                                            <h3 className="text-2xl font-black mb-4 text-center">🗳️ VOTE POUR CETTE MANCHE</h3>
+                                            <p className="text-center text-gray-600 mb-4">Tu peux changer ton vote jusqu'à validation</p>
+                                            
+                                            <div className="grid grid-cols-2 md:grid-cols-3 gap-4 mb-4">
+                                                {recordings.filter(r => r.round === currentRound).map(rec => {
+                                                    const isVoted = roundVotes[rec.playerId] !== undefined;
+                                                    const voteValue = roundVotes[rec.playerId] || 0;
+                                                    
+                                                    return (
+                                                        <div 
+                                                            key={rec.playerId} 
+                                                            className={`border-4 rounded-xl p-4 ${isVoted ? 'border-purple-500 bg-purple-50' : 'border-gray-200'}`}
+                                                        >
+                                                            <p className="font-bold mb-2">{rec.playerName}</p>
+                                                            <audio src={rec.audio} controls className="w-full mb-3" />
+                                                            <div className="flex gap-2">
+                                                                <button
+                                                                    onClick={() => vote(rec.playerId, -1)}
+                                                                    className={`flex-1 p-2 rounded-lg font-bold ${voteValue === -1 ? 'bg-red-600 text-white' : 'bg-red-500 text-white hover:bg-red-600'}`}
+                                                                >
+                                                                    👎 -1
+                                                                </button>
+                                                                <button
+                                                                    onClick={() => vote(rec.playerId, 1)}
+                                                                    className={`flex-1 p-2 rounded-lg font-bold ${voteValue === 1 ? 'bg-blue-600 text-white' : 'bg-blue-500 text-white hover:bg-blue-600'}`}
+                                                                >
+                                                                    👍 +1
+                                                                </button>
+                                                                <button
+                                                                    onClick={() => vote(rec.playerId, 2)}
+                                                                    className={`flex-1 p-2 rounded-lg font-bold ${voteValue === 2 ? 'bg-pink-600 text-white' : 'bg-pink-500 text-white hover:bg-pink-600'}`}
+                                                                >
+                                                                    ❤️ +2
+                                                                </button>
+                                                            </div>
+                                                            {isVoted && (
+                                                                <p className="text-center mt-2 font-bold text-purple-600">
+                                                                    Vote: {voteValue > 0 ? '+' : ''}{voteValue} pt
+                                                                </p>
+                                                            )}
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+
+                                            <button
+                                                onClick={submitRoundVotes}
+                                                disabled={Object.keys(roundVotes).length === 0}
+                                                className="w-full bg-green-500 text-white py-4 rounded-xl font-black text-lg hover:bg-green-600 disabled:opacity-50 disabled:cursor-not-allowed"
+                                            >
+                                                ✓ VALIDER LES VOTES
+                                            </button>
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                );
+            }
+
+            if (screen === 'results') {
+                const ranking = players
+                    .map(p => ({ ...p, score: scores[p.id] || 0 }))
+                    .sort((a, b) => b.score - a.score);
+
+                return (
+                    <div className="min-h-screen bg-gradient-to-br from-indigo-900 via-purple-900 to-pink-800 p-4">
+                        <div className="max-w-6xl mx-auto">
+                            <div className="bg-gray-900 bg-opacity-50 rounded-3xl p-8">
+                                <h2 className="text-white text-5xl font-black text-center mb-8">
+                                    Résultats de la Partie
+                                </h2>
+
+                                <div className="space-y-3 mb-8">
+                                    {ranking.map((player, idx) => (
+                                        <div
+                                            key={player.id}
+                                            className={`rounded-xl p-4 flex items-center gap-4 ${
+                                                idx === 0 ? 'bg-gradient-to-r from-yellow-400 to-yellow-600' :
+                                                idx === 1 ? 'bg-gradient-to-r from-gray-300 to-gray-400' :
+                                                idx === 2 ? 'bg-gradient-to-r from-orange-400 to-orange-600' :
+                                                'bg-gray-700'
+                                            }`}
+                                        >
+                                            <div className="text-4xl font-black">
+                                                {idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : idx + 1}
+                                            </div>
+                                            <span className="text-3xl">{player.avatar}</span>
+                                            <div className="flex-1">
+                                                <p className="font-bold text-lg">{player.name}</p>
+                                            </div>
+                                            <p className="text-3xl font-black">{player.score} pts</p>
+                                        </div>
+                                    ))}
+                                </div>
+
+                                <button
+                                    onClick={resetGame}
+                                    className="w-full bg-purple-600 text-white py-4 rounded-xl font-black text-xl"
+                                >
+                                    Retourner à l'accueil
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                );
+            }
+        }
+
+        ReactDOM.render(<ImitationGame />, document.getElementById('root'));
+    </script>
+</body>
+</html>
